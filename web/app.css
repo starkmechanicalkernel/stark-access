@@ -114,3 +114,10 @@ body.phone main{max-width:520px;padding:34px 20px}
 .doorbtn:disabled{background:none;color:var(--mid);border:1px solid var(--line);opacity:1}
 input[type=checkbox]{accent-color:var(--tx)}
 .list + .row,.list + .cmd{margin-top:24px}
+
+/* Sign in with Stark ID */
+.alt-sign{margin-top:22px;padding-top:22px;border-top:1px solid var(--line)}
+.button-like{display:block;text-align:center;border:1px solid var(--tx);padding:9px 14px;text-decoration:none}
+.button-like:hover{background:var(--sunk)}
+
+[hidden]{display:none!important}

@@ -76,6 +76,9 @@ async function route() {
 document.getElementById('signout').addEventListener('click', async () => { try { await api('POST', '/api/logout'); } catch {} me = null; go('#/login'); });
 
 function loginPage() {
+  // Shown only when this app is connected to Stark ID.
+  const sso = h('p', { class: 'alt-sign', hidden: true }, h('a', { class: 'button-like', href: '/auth/stark-id/start' }, 'Sign in with Stark ID'));
+  fetch('/auth/stark-id/enabled').then(r => r.json()).then(j => { sso.hidden = !j.enabled; }).catch(() => {});
   const name = h('input', { id: 'n', autocomplete: 'username', required: true });
   const pass = h('input', { id: 'p', type: 'password', autocomplete: 'current-password', required: true });
   const msg = h('div');
@@ -84,7 +87,7 @@ function loginPage() {
     try { me = await api('POST', '/api/login', { name: name.value.trim(), password: pass.value }); go('#/'); }
     catch (err) { msg.replaceChildren(errorBox(err)); pass.value = ''; pass.focus(); }
   } }, h('h1', {}, 'Stark ', h('i', {}, 'Access')), h('p', { class: 'muted' }, 'Sign in to manage doors and people.'),
-    h('label', { for: 'n' }, 'Name'), name, h('label', { for: 'p' }, 'Password'), pass, msg, h('button', { type: 'submit' }, 'Sign in')));
+    h('label', { for: 'n' }, 'Name'), name, h('label', { for: 'p' }, 'Password'), pass, msg, h('button', { type: 'submit' }, 'Sign in'), sso));
   name.focus();
 }
 

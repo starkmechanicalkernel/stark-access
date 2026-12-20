@@ -221,6 +221,8 @@ pub fn open_db(dir: &FsPath) -> Result<Connection> {
         c.execute("INSERT INTO settings(key, value) VALUES ('site_key', ?1)", params![hex::encode(k)])?;
         c.execute("INSERT OR IGNORE INTO settings(key, value) VALUES ('tz_base', '60'), ('tz_eu_dst', '1'), ('list_version', '1')", [])?;
     }
+    crate::starkid::migrate(&c);
+    let _ = c.execute("ALTER TABLE people ADD COLUMN id_off INTEGER NOT NULL DEFAULT 0", []);
     #[cfg(unix)]
     { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(dir.join("stark-access.db"), std::fs::Permissions::from_mode(0o600)); }
     Ok(c)
@@ -413,6 +415,7 @@ pub async fn serve(data: &FsPath, bind: SocketAddr, secure_cookie: bool) -> Resu
         .route("/api/events", get(list_events))
         .route("/api/p/{token}", get(phone_doors))
         .route("/api/p/{token}/open/{door}", post(phone_open))
+        .merge(crate::starkid::routes::<AppState>())
         .with_state(st);
     let listener = tokio::net::TcpListener::bind(bind).await.with_context(|| format!("listening on {bind}"))?;
     eprintln!("Stark Access on http://{bind}  (put it behind HTTPS before using it over the internet)");
@@ -886,5 +889,31 @@ mod tests {
         assert_eq!(utc_offset(60, true, 1_774_745_999), 60); // 29 March 2026 00:59:59 UTC
         assert_eq!(utc_offset(60, true, 1_774_746_000), 120); // 29 March 2026 01:00 UTC
         assert_eq!(utc_offset(60, false, 1_782_000_000), 60);
+    }
+}
+
+// ---------------- Stark ID ----------------
+
+impl crate::starkid::Host for AppState {
+    fn db(&self) -> &Mutex<Connection> { &self.db }
+    fn audit(&self, who: &str, what: &str) { AppState::audit(self, who, what) }
+    fn secure_cookie(&self) -> bool { self.secure_cookie }
+    /// Switching someone off in Stark ID takes away their door access here at once (matched by email).
+    /// Switching them back on gives it back, but only if Stark ID was what took it away.
+    fn account_event(&self, kind: &str, _sub: &str, email: Option<&str>) {
+        let Some(email) = email.map(str::trim).filter(|e| !e.is_empty()) else { return };
+        let n = {
+            let db = self.db.lock().unwrap();
+            match kind {
+                "account-disabled" | "account-deleted" => db.execute("UPDATE people SET active = 0, id_off = 1 WHERE active = 1 AND email IS NOT NULL AND lower(email) = lower(?1)", params![email]).unwrap_or(0),
+                "account-enabled" => db.execute("UPDATE people SET active = 1, id_off = 0 WHERE id_off = 1 AND email IS NOT NULL AND lower(email) = lower(?1)", params![email]).unwrap_or(0),
+                _ => 0,
+            }
+        };
+        if n > 0 {
+            let what = if kind == "account-enabled" { "gave door access back to" } else { "took door access away from" };
+            AppState::audit(self, "Stark ID", &format!("{what} {email} (account {} in Stark ID)", kind.trim_start_matches("account-")));
+            self.changed();
+        }
     }
 }

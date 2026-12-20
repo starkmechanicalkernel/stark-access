@@ -5,6 +5,7 @@
 mod door;
 mod manager;
 mod proto;
+mod starkid;
 
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
@@ -55,6 +56,28 @@ enum Cmd {
         #[arg(long, hide = true)]
         quiet: bool,
     },
+    /// Let people sign in with Stark ID (or another OpenID Connect provider). The secret is read from STARK_ID_SECRET or asked for.
+    StarkId {
+        /// The Stark ID address, e.g. https://id.example.com
+        #[arg(long)]
+        issuer: Option<String>,
+        #[arg(long)]
+        client_id: Option<String>,
+        /// This app's own public address, e.g. https://access.example.com
+        #[arg(long)]
+        public_url: Option<String>,
+        #[arg(long, default_value = "access-owner")]
+        owner_group: String,
+        #[arg(long, default_value = "access-admin")]
+        admin_group: String,
+        #[arg(long, default_value = "access-viewer")]
+        viewer_group: String,
+        /// Switch Stark ID sign-in off again.
+        #[arg(long)]
+        off: bool,
+        #[arg(long, env = "STARK_ACCESS_DATA", default_value = "stark-access-data")]
+        data: PathBuf,
+    },
     /// Set a new password for an account (if someone is locked out).
     ResetPassword {
         #[arg(long)]
@@ -88,6 +111,17 @@ async fn run() -> Result<()> {
         Cmd::Run { data, bind, https } => manager::serve(&data, bind, https).await?,
         Cmd::Door { manager, join, name, on_unlock, config, quiet } => {
             door::run(door::DoorArgs { config: config.unwrap_or_else(door::default_path), manager, join, name, on_unlock, quiet_prompt: quiet }).await?
+        }
+        Cmd::StarkId { issuer, client_id, public_url, owner_group, admin_group, viewer_group, off, data } => {
+            let db = manager::open_db(&data)?;
+            if off { starkid::save(&db, None)?; println!("Stark ID sign-in is switched off. Restart the server."); return Ok(()); }
+            let (Some(issuer), Some(client_id), Some(public_url)) = (issuer, client_id, public_url) else { bail!("give --issuer, --client-id and --public-url (or --off)"); };
+            let clean = |u: String| -> Result<String> { let p = url::Url::parse(&u).map_err(|_| anyhow::anyhow!("{u} is not a full address"))?; if p.scheme() != "https" && !matches!(p.host_str(), Some("localhost") | Some("127.0.0.1")) { bail!("{u} must use https"); } Ok(u.trim_end_matches('/').to_string()) };
+            let (issuer, public_url) = (clean(issuer)?, clean(public_url)?);
+            let client_secret = match std::env::var("STARK_ID_SECRET") { Ok(s) => s, Err(_) => rpassword::prompt_password("Client secret from Stark ID: ")? };
+            if client_secret.trim().is_empty() { bail!("the client secret is empty"); }
+            starkid::save(&db, Some(&starkid::Config { issuer: issuer.clone(), client_id, client_secret: client_secret.trim().to_string(), public_url: public_url.clone(), owner_group: owner_group.clone(), admin_group: admin_group.clone(), viewer_group: viewer_group.clone() }))?;
+            println!("Stark ID sign-in is on. Restart the server.\n\nIn Stark ID ({issuer}), the app needs:\n  return address:          {public_url}/auth/stark-id/callback\n  after sign-out address:  {public_url}/\n  sign-out notice address: {public_url}/auth/stark-id/backchannel\n  account notice address:  {public_url}/auth/stark-id/events\n\nRoles come from groups: {owner_group} → owner, {admin_group} → admin, {viewer_group} → viewer.");
         }
         Cmd::ResetPassword { user, data } => {
             let db = manager::open_db(&data)?;

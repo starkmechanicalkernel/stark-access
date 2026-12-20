@@ -68,6 +68,20 @@ Planned next:
 - **Test the lockdown and power-cut behaviour** of every door before relying on it.
 - Run the server behind HTTPS, keep it updated, and limit who has admin rights.
 
+## Sign in with Stark ID
+
+Connect to [Stark ID](https://github.com/starkmechanicalkernel/stark-id) (or another OpenID Connect provider) so people use one account for all your apps:
+
+```
+stark-access stark-id --issuer https://id.example.com --client-id access --public-url https://access.example.com
+```
+
+The client secret is read from `STARK_ID_SECRET` or asked for. The command prints the addresses to register in Stark ID. Roles come from groups: `access-owner`, `access-admin` and `access-viewer` (change them with `--owner-group`, `--admin-group` and `--viewer-group`). People in none of these groups are refused. The sign-in page gets a **Sign in with Stark ID** button, and local password accounts keep working. When someone signs out of Stark ID or is switched off there, they are signed out here too.
+
+Also register **`https://access.example.com/auth/stark-id/events`** as the app's *account notice address*. When someone is switched off or removed in Stark ID, Stark Access switches off the person with the same email address, so their cards, PIN codes and phone access stop working on every door. Switching them back on in Stark ID gives the access back, but only if Stark ID was what took it away.
+
+Turn it off with `stark-access stark-id --off`.
+
 ## Commands
 
 | Command | What it does |
@@ -75,6 +89,7 @@ Planned next:
 | `stark-access init --owner NAME` | Creates the server's data and the owner account. |
 | `stark-access run` | Runs the server. `--bind` (default `127.0.0.1:8780`), `--https`, `--data`. |
 | `stark-access door` | Runs a door controller. First time: `--manager URL --join CODE`; options `--name`, `--on-unlock CMD`, `--config`. Without `--on-unlock` it's a simulated door: type `card …`, `pin …` or `status`. |
+| `stark-access stark-id` | Turns on **Sign in with Stark ID**: `--issuer`, `--client-id`, `--public-url`, group options; `--off` to turn it off. |
 | `stark-access reset-password --user NAME` | Sets a new password if someone is locked out. |
 
 ## Security
