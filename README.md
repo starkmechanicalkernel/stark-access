@@ -11,6 +11,7 @@ By [Stark Mechanical Kernel (StarkMK)](https://starkmk.com). Free and open sourc
 - **Roles and time plans:** "Office staff: front door and office, weekdays 07–18". Give people roles, with an optional end date, instead of single doors.
 - **Three ways in:** NFC **card or key fob**, **PIN code**, or **phone** (a personal link with an Open button for each door they may use right now).
 - **Doors that keep working offline:** each door keeps its own copy of who may enter, decides at the door, and sends what happened when the network is back.
+- **PIN codes can't be guessed:** after 5 wrong codes, the keypad stops taking PIN codes for up to 5 minutes. Cards and phones still work.
 - **No readable card numbers or PINs anywhere:** the server and the doors store only a keyed fingerprint (HMAC-SHA-256). A stolen database or door can't be used to clone cards or read PINs.
 - **Enrol cards by tapping:** tap an unknown card on any door, then pick *Give this card to…* on the Events page. No need to know the card number.
 - **Emergency controls:** lock down every door at once, hold a door open (shop hours), or open a door remotely.

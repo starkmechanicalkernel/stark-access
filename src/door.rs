@@ -14,6 +14,9 @@ use tokio::{io::{AsyncBufReadExt, BufReader}, sync::mpsc};
 use tokio_tungstenite::tungstenite::Message;
 
 const MAX_PENDING: usize = 5000;
+/// This many wrong PIN codes within this many seconds, and the keypad has to wait. Cards and phones still work.
+const WRONG_PINS: usize = 5;
+const PIN_WAIT: i64 = 300;
 
 #[derive(Serialize, Deserialize, Default, Clone)]
 pub struct DoorFile {
@@ -70,6 +73,8 @@ struct Shared {
     file: Mutex<DoorFile>,
     online: Mutex<Option<mpsc::Sender<FromDoor>>>,
     on_unlock: Option<String>,
+    /// When wrong PIN codes were typed, so nobody can try them all.
+    wrong_pins: Mutex<Vec<i64>>,
 }
 
 impl Shared {
@@ -92,7 +97,7 @@ pub async fn run(a: DoorArgs) -> Result<()> {
     if let Some(m) = a.manager { file.manager = m; }
     if file.manager.is_empty() { bail!("no server address — use --manager wss://your-server/door"); }
     if file.secret.is_none() && a.join.is_none() { bail!("this door hasn't joined yet — use --join CODE from the Doors page"); }
-    let shared = Arc::new(Shared { path: a.config.clone(), file: Mutex::new(file), online: Mutex::new(None), on_unlock: a.on_unlock });
+    let shared = Arc::new(Shared { path: a.config.clone(), file: Mutex::new(file), online: Mutex::new(None), on_unlock: a.on_unlock, wrong_pins: Default::default() });
 
     // Network: connect, keep the access list up to date, send events, take remote unlocks.
     let net = shared.clone();
@@ -138,17 +143,24 @@ pub async fn run(a: DoorArgs) -> Result<()> {
 }
 
 async fn present(sh: &Arc<Shared>, kind: CredKind, raw: &str) {
+    let too_many = kind == CredKind::Pin && {
+        let mut w = sh.wrong_pins.lock().unwrap();
+        w.retain(|t| (0..PIN_WAIT).contains(&(now() - t)));
+        w.len() >= WRONG_PINS
+    };
     let (decision, seconds, cred) = {
         let f = sh.file.lock().unwrap();
         let key = f.site_key.as_deref().and_then(|k| hex::decode(k).ok()).unwrap_or_default();
         let cred = normalise(kind, raw).filter(|_| !key.is_empty()).map(|n| cred_hash(&key, kind, &n));
-        let d = if key.is_empty() { crate::proto::Decision { granted: false, person: None, name: None, reason: "this door has no access list yet".into() } } else { decide(&f.list, &key, kind, raw, now()) };
+        let d = if too_many { crate::proto::Decision { granted: false, person: None, name: None, reason: "too many wrong PIN codes, wait a few minutes".into() } }
+            else if key.is_empty() { crate::proto::Decision { granted: false, person: None, name: None, reason: "this door has no access list yet".into() } } else { decide(&f.list, &key, kind, raw, now()) };
         (d, f.list.unlock_seconds.max(1), cred)
     };
     if decision.granted {
         println!("UNLOCKED ({seconds} s) — {}", decision.name.clone().unwrap_or_default());
         unlock(sh, seconds).await;
     } else {
+        if kind == CredKind::Pin && !too_many && decision.person.is_none() { sh.wrong_pins.lock().unwrap().push(now()); }
         println!("DENIED — {}", decision.reason);
     }
     sh.record(FromDoor::Event { ts: now(), how: kind.as_str().into(), granted: decision.granted, person: decision.person, reason: decision.reason, cred, offline: false });
